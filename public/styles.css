@@ -44,3 +44,6 @@ label input,label select,label textarea{display:block;width:100%;margin-top:4px;
 .note{font-size:13px;color:var(--muted);margin-top:8px}
 input.ipc{width:90px;text-align:right}
 @media (max-width:640px){h1{font-size:22px}.card strong{font-size:20px}td,th{padding:8px 6px}}
+.filebtn{display:flex;align-items:center;justify-content:center;background:var(--input);border:1px dashed #4a5a70;border-radius:8px;padding:9px 11px;cursor:pointer;color:var(--txt);font-size:15px}
+.filebtn:hover{border-color:var(--gold)}.filebtn input{display:none}
+input[type=file]{padding:7px}

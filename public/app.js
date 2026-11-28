@@ -13,6 +13,8 @@ const num = v => (v === '' || v == null ? null : Number(v));
 const CATS = { inmobiliaria: 'Inmobiliaria', acciones: 'Acciones y ETF', remate: 'Remates judiciales' };
 const ESTADOS = ['En cartera', 'En venta', 'Vendida', 'En evaluación'];
 const EST_COMPRADOR = ['Interesado', 'Negociando', 'Oferta formal', 'Descartado', 'Cerró'];
+const TIPOS_DOC = ['Escritura', 'Certificado de dominio vigente', 'Certificado de hipotecas y gravámenes', 'Avalúo fiscal',
+  'Contribuciones', 'Plano', 'Permiso de edificación', 'Contrato / promesa', 'Tasación', 'Foto', 'Otro'];
 const TIPOS_TITULAR = { persona: 'Persona natural', empresa: 'Empresa', sociedad: 'Sociedad' };
 const TABS = [['resumen', 'Resumen'], ['inmobiliaria', 'Inmobiliaria'], ['acciones', 'Acciones y ETF'],
   ['remate', 'Remates judiciales'], ['titulares', 'Titulares y sociedades'], ['ipc', 'Inflación (IPC)']];
@@ -24,6 +26,15 @@ const ui = { tab: 'resumen', titular: '', tipo: '', estado: '', ipcFuturo: 3.0 }
 const titular = id => D.titulares.find(t => t.id === id);
 const partsDe = a => D.participaciones.filter(p => p.activo_id === a.id);
 const compradoresDe = a => D.compradores.filter(c => c.activo_id === a.id);
+const documentosDe = a => (D.documentos || []).filter(d => d.activo_id === a.id).sort((x, y) => (x.created_at < y.created_at ? 1 : -1));
+const kb = n => (n == null ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB');
+const selTipoDoc = name => `<select name="${name}">${TIPOS_DOC.map(t => `<option>${t}</option>`).join('')}</select>`;
+const listaDocs = a => {
+  const docs = documentosDe(a);
+  return docs.length ? docs.map(d => `<div class="line"><span><b>${esc(d.nombre)}</b><br><small>${esc(d.tipo_doc)} · ${kb(d.tamano)} · ${fecha(String(d.created_at || '').slice(0, 10))}</small></span>
+    <span class="num"><button type="button" class="sm" data-act="abrirDoc" data-id="${d.id}">Abrir</button> <button type="button" class="sm ghost danger" data-act="borrarDoc" data-id="${d.id}">✕</button></span></div>`).join('')
+    : '<p class="muted">Sin documentos adjuntos.</p>';
+};
 // Fracción del activo que corresponde al titular filtrado (1 si no hay filtro).
 const share = a => (ui.titular ? (partsDe(a).find(p => p.titular_id === ui.titular)?.porcentaje || 0) / 100 : 1);
 const vendida = a => a.estado === 'Vendida';
@@ -209,6 +220,10 @@ function verActivo(id) {
         <span class="num">${c.oferta ? money(c.oferta) + `<br><small class="${c.oferta >= hoy.minimo ? 'green' : 'red'}">${c.oferta >= hoy.minimo ? 'Sobre' : 'Bajo'} el mínimo IPC</small>` : ''}
         <br><button class="sm ghost" data-act="editComp" data-id="${c.id}">Editar</button></span></div>`).join('') : '<p class="muted">Sin compradores registrados.</p>'}
     </section>
+    <section><h3>Documentos</h3><div id="docsLista">${listaDocs(a)}</div>
+      <div class="part" style="grid-template-columns:1fr 1fr;margin-top:10px">${selTipoDoc('tipoDocDet')}
+        <label class="filebtn" style="margin:0"><input type="file" multiple data-act="subirDoc" data-activo="${a.id}">+ Adjuntar archivos</label></div>
+      <p class="err" id="errDoc"></p></section>
     <section><h3>Detalle del ajuste por IPC</h3>${tablaTramos(hoy, num(a.valor_compra))}</section>
     <div class="actions"><button class="danger" data-act="borrar" data-id="${a.id}">Eliminar</button><button data-act="editar" data-id="${a.id}">Editar</button><button class="primary" data-act="cerrar">Cerrar</button></div>`);
 }
@@ -233,6 +248,11 @@ function formActivo(a) {
     <div class="row">${i('valor_estimado', 'Valor estimado actual CLP', 'number', 'min="0"')}${i('fecha_venta_planificada', 'Fecha de venta planificada', 'date')}</div>
     <div class="row">${i('fecha_venta_real', 'Fecha de venta real', 'date')}${i('valor_venta', 'Valor de venta real CLP', 'number', 'min="0"')}</div>
     <label>Notas<textarea name="notas" rows="2">${esc(a.notas || '')}</textarea></label>
+    <h3 style="margin-top:14px">Documentos de la propiedad</h3>
+    ${a.id ? `<div id="docsLista">${listaDocs(a)}</div>` : ''}
+    <div class="row"><label>Tipo de documento${selTipoDoc('tipo_doc_nuevo')}</label>
+      <label>Archivos (escritura, certificados, planos, fotos…)<input type="file" name="docs" multiple></label></div>
+    <p class="note" style="margin-top:0">Se suben al guardar. Máximo 50 MB por archivo.</p>
     <h3 style="margin-top:14px">Titulares y participación (%)</h3>
     ${D.titulares.length ? `<div id="parts">${(parts.length ? parts : [{}]).map(filaPart).join('')}</div><button type="button" class="sm" data-act="addPart">+ Titular</button>`
       : '<p class="err">Primero crea un titular en la pestaña "Titulares y sociedades".</p>'}
@@ -241,7 +261,7 @@ function formActivo(a) {
   $('#fA').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target), row = { ...a };
-    for (const [k, v] of f.entries()) if (!['pt', 'pp'].includes(k)) row[k] = v === '' ? null : v;
+    for (const [k, v] of f.entries()) if (!['pt', 'pp', 'docs', 'tipo_doc_nuevo'].includes(k)) row[k] = v === '' ? null : v;
     for (const k of ['valor_compra', 'valor_estimado', 'valor_venta', 'm2_terreno', 'm2_construidos', 'cantidad']) if (k in row) row[k] = num(row[k]);
     const pts = f.getAll('pt'), pps = f.getAll('pp').map(Number);
     const filas = pts.map((t, k) => ({ titular_id: t, porcentaje: pps[k] })).filter(p => p.porcentaje > 0);
@@ -254,6 +274,11 @@ function formActivo(a) {
     try {
       const saved = await store.upsert('activos', row);
       await store.replaceParticipaciones(saved.id, filas);
+      const archivos = f.getAll('docs').filter(x => x && x.size);
+      for (const [n, file] of archivos.entries()) {
+        err(`Subiendo documento ${n + 1} de ${archivos.length}: ${file.name}…`);
+        await store.uploadDoc(saved.id, file, f.get('tipo_doc_nuevo'));
+      }
       await recargar(); dlg.close();
     } catch (x) { err(x.message || String(x)); }
   };
@@ -307,6 +332,19 @@ document.addEventListener('click', async e => {
     else if (act === 'borrar' && confirmar('¿Eliminar este activo, sus participaciones y compradores?')) { await store.remove('activos', id); await recargar(); dlg.close(); }
     else if (act === 'addPart') $('#parts').insertAdjacentHTML('beforeend', window.__filaPart({ porcentaje: 0 }));
     else if (act === 'quitarPart') el.closest('.part').remove();
+    else if (act === 'abrirDoc') {
+      const d = D.documentos.find(x => x.id === id);
+      const w = window.open('', '_blank');
+      const url = await store.docUrl(d.path);
+      if (w) w.location.href = url; else location.href = url;
+    }
+    else if (act === 'borrarDoc') {
+      const d = D.documentos.find(x => x.id === id);
+      if (confirmar(`¿Eliminar el documento "${d.nombre}"?`)) {
+        await store.removeDoc(d); await recargar();
+        const lista = $('#docsLista'); if (lista) lista.innerHTML = listaDocs({ id: d.activo_id });
+      }
+    }
     else if (act === 'editTit') formTitular(id ? D.titulares.find(t => t.id === id) : undefined);
     else if (act === 'borrarTit') {
       if (D.participaciones.some(p => p.titular_id === id)) return alert('Este titular tiene participaciones. Reasígnalas antes de eliminarlo.');
@@ -325,6 +363,16 @@ document.addEventListener('change', async e => {
   const el = e.target, act = el.dataset?.act;
   try {
     if (act === 'filtro') { ui[el.dataset.k] = el.value; render(); }
+    else if (act === 'subirDoc') {
+      const files = [...el.files], activo = el.dataset.activo, tipo = dlg.querySelector('[name=tipoDocDet]').value;
+      const msg = $('#errDoc');
+      let fallo = '';
+      try {
+        for (const [n, file] of files.entries()) { msg.textContent = `Subiendo ${n + 1} de ${files.length}: ${file.name}…`; await store.uploadDoc(activo, file, tipo); }
+      } catch (x) { fallo = 'No se pudo subir: ' + (x.message || x); }
+      await recargar(); verActivo(activo);
+      $('#errDoc').textContent = fallo;
+    }
     else if (act === 'ipcFuturo') { ui.ipcFuturo = Number(el.value) || 0; try { localStorage.setItem('rabat-ipc-futuro', ui.ipcFuturo); } catch {} render(); calc(); }
     else if (act === 'ipcEdit' || act === 'ipcEst') {
       const r = D.ipc_anual.find(x => x.anio === +el.dataset.anio);

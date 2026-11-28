@@ -2,7 +2,9 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { IPC_CHILE } from './ipc.js';
 
-export const TABLAS = ['titulares', 'activos', 'participaciones', 'compradores', 'ipc_anual'];
+export const TABLAS = ['titulares', 'activos', 'participaciones', 'compradores', 'ipc_anual', 'documentos'];
+export const BUCKET = 'documentos';
+const nombreSeguro = n => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-120);
 const KEY = 'rabat-demo-v1';
 const uid = () => crypto.randomUUID();
 const pk = t => (t === 'ipc_anual' ? 'anio' : 'id');
@@ -31,7 +33,7 @@ function seed() {
   ].map(([ai, ti, porcentaje]) => ({ id: uid(), activo_id: a[ai].id, titular_id: t[ti].id, porcentaje }));
   const c = [{ id: uid(), activo_id: a[1].id, nombre: 'Comprador ejemplo', contacto: '+56 9 0000 0000',
     oferta: 42000000, estado: 'Negociando', fecha: '2026-11-10' }];
-  return { titulares: t, activos: a, participaciones: p, compradores: c, ipc_anual: IPC_CHILE };
+  return { titulares: t, activos: a, participaciones: p, compradores: c, ipc_anual: IPC_CHILE, documentos: [] };
 }
 
 class LocalStore {
@@ -44,7 +46,20 @@ class LocalStore {
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.d)); } catch {} }
   async session() { return { user: { email: 'modo demo' } }; }
-  async loadAll() { return structuredClone(this.d); }
+  // En modo demo los archivos viven solo mientras la pestaña esté abierta.
+  blobs = new Map();
+  async loadAll() {
+    this.d.documentos = (this.d.documentos || []).filter(d => this.blobs.has(d.path));
+    return structuredClone(this.d);
+  }
+  async uploadDoc(activoId, file, tipo_doc) {
+    const path = `demo/${activoId}/${uid()}-${nombreSeguro(file.name)}`;
+    this.blobs.set(path, URL.createObjectURL(file));
+    this.d.documentos.push({ id: uid(), activo_id: activoId, nombre: file.name, tipo_doc, path, tamano: file.size, mime: file.type, created_at: new Date().toISOString() });
+    this.save();
+  }
+  async docUrl(path) { return this.blobs.get(path); }
+  async removeDoc(doc) { this.blobs.delete(doc.path); await this.remove('documentos', doc.id); }
   async upsert(tabla, row) {
     const k = pk(tabla), list = this.d[tabla];
     if (k === 'id' && !row.id) row = { ...row, id: uid() };
@@ -58,6 +73,7 @@ class LocalStore {
     if (tabla === 'activos') {
       this.d.participaciones = this.d.participaciones.filter(r => r.activo_id !== id);
       this.d.compradores = this.d.compradores.filter(r => r.activo_id !== id);
+      this.d.documentos = (this.d.documentos || []).filter(r => r.activo_id !== id);
     }
     this.save();
   }
@@ -94,8 +110,30 @@ class SupaStore {
     return data;
   }
   async remove(tabla, id) {
+    if (tabla === 'activos') {
+      const { data } = await this.sb.from('documentos').select('path').eq('activo_id', id);
+      if (data?.length) await this.sb.storage.from(BUCKET).remove(data.map(d => d.path));
+    }
     const { error } = await this.sb.from(tabla).delete().eq(pk(tabla), id);
     if (error) throw error;
+  }
+  async uploadDoc(activoId, file, tipo_doc) {
+    const { data: { user } } = await this.sb.auth.getUser();
+    const path = `${user.id}/${activoId}/${crypto.randomUUID()}-${nombreSeguro(file.name)}`;
+    const up = await this.sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || undefined });
+    if (up.error) throw up.error;
+    const { error } = await this.sb.from('documentos').insert({ activo_id: activoId, nombre: file.name, tipo_doc, path, tamano: file.size, mime: file.type || null });
+    if (error) { await this.sb.storage.from(BUCKET).remove([path]); throw error; }
+  }
+  async docUrl(path) {
+    const { data, error } = await this.sb.storage.from(BUCKET).createSignedUrl(path, 300);
+    if (error) throw error;
+    return data.signedUrl;
+  }
+  async removeDoc(doc) {
+    const r = await this.sb.storage.from(BUCKET).remove([doc.path]);
+    if (r.error) throw r.error;
+    await this.remove('documentos', doc.id);
   }
   async replaceParticipaciones(activoId, filas) {
     let r = await this.sb.from('participaciones').delete().eq('activo_id', activoId);
