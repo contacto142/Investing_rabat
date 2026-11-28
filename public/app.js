@@ -91,6 +91,12 @@ function render() {
 
 const card = (l, v, sub = '', cls = '') => `<div class="card"><small>${l}</small><strong class="${cls}">${v}</strong>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 
+// Resultado de una venta cerrada: precio de cierre vs compra y vs mínimo IPC a la fecha de venta.
+function resultadoVenta(a) {
+  const venta = num(a.valor_venta) || 0, compra = num(a.valor_compra) || 0, minimo = ipcDe(a).hoy.minimo;
+  return { venta, compra, minimo, util: venta - compra, real: venta - minimo, anual: anual(a) };
+}
+
 function vResumen(filtroTit) {
   const all = visibles(), vig = all.filter(a => !vendida(a) && a.categoria !== 'remate');
   const s = (arr, f) => arr.reduce((t, a) => t + (f(a) || 0) * share(a), 0);
@@ -99,20 +105,34 @@ function vResumen(filtroTit) {
   const inmo = s(vig.filter(a => a.categoria === 'inmobiliaria'), valorActual);
   const bajoMin = vig.filter(a => a.categoria === 'inmobiliaria' && valorActual(a) < ipcDe(a).hoy.minimo);
   const proximas = all.filter(a => !vendida(a) && a.fecha_venta_planificada).sort((x, y) => (x.fecha_venta_planificada < y.fecha_venta_planificada ? -1 : 1)).slice(0, 6);
-  const vendidas = all.filter(vendida);
+  const vendidas = all.filter(vendida).sort((x, y) => (x.fecha_venta_real < y.fecha_venta_real ? 1 : -1));
+  const caja = s(vendidas, a => num(a.valor_venta));
+  const total = valor + caja;
   return `<div class="toolbar"><div class="left">${filtroTit}</div></div>
   <div class="grid">
+    ${card('Patrimonio total', money(total), 'Activos vigentes + caja')}
     ${card('Activos vigentes', money(valor), 'Valor estimado actual')}
-    ${card('Capital invertido', money(costo), 'Valor de compra nominal')}
-    ${card('Mínimo ajustado por IPC', money(minimo), `Lo que hay que recuperar hoy para no perder contra la inflación`, 'gold')}
+    ${card('Caja disponible', money(caja), vendidas.length ? `De ${vendidas.length} venta(s) cerrada(s)` : 'Aún no hay ventas cerradas', 'green')}
+    ${card('Capital invertido', money(costo), 'Valor de compra de lo que sigue en cartera')}
+    ${card('Mínimo ajustado por IPC', money(minimo), 'Lo que hay que recuperar hoy para no perder contra la inflación', 'gold')}
     ${card('Utilidad real (sobre IPC)', money(valor - minimo), costo ? `Nominal: ${money(valor - costo)} (${pct((valor / costo - 1) * 100)})` : '', valor >= minimo ? 'green' : 'red')}
-    ${card('Ventas realizadas', money(s(vendidas, valorActual)), `${vendidas.length} activo(s)`)}
     ${card('Bajo el mínimo IPC', String(bajoMin.length), bajoMin.length ? esc(bajoMin.map(a => a.nombre).join(', ')) : 'Ninguna propiedad', bajoMin.length ? 'red' : 'green')}
   </div>
-  <section><h3>Distribución de activos vigentes</h3>
-    <div class="bar"><div style="background:var(--gold);width:${valor ? (inmo / valor) * 100 : 0}%"></div><div style="background:var(--blue);flex:1"></div></div>
+  <section><h3>Distribución del patrimonio</h3>
+    <div class="bar"><div style="background:var(--gold);width:${total ? (inmo / total) * 100 : 0}%"></div><div style="background:var(--blue);width:${total ? ((valor - inmo) / total) * 100 : 0}%"></div><div style="background:var(--green);flex:1"></div></div>
     <div class="line"><span><span class="gold">■</span> Inmobiliaria</span><b>${money(inmo)}</b></div>
     <div class="line"><span><span style="color:var(--blue)">■</span> Acciones y ETF</span><b>${money(valor - inmo)}</b></div>
+    <div class="line"><span><span class="green">■</span> Caja (ventas cerradas)</span><b>${money(caja)}</b></div>
+  </section>
+  <section><h3>Ventas cerradas · caja</h3>
+    ${vendidas.length ? vendidas.map(a => {
+      const r = resultadoVenta(a), sh = share(a);
+      return `<div class="line click" data-act="ver" data-id="${a.id}" style="cursor:pointer"><span><b>${esc(a.nombre)}</b><br>
+        <small>Vendida el ${fecha(a.fecha_venta_real)} · comprada en ${money(r.compra * sh)} el ${fecha(a.fecha_compra)}</small><br>
+        <small class="${r.util >= 0 ? 'green' : 'red'}">Utilidad ${money(r.util * sh)}${r.compra ? ` (${pct((r.venta / r.compra - 1) * 100)})` : ''}</small>
+        <small class="${r.real >= 0 ? 'green' : 'red'}"> · ${r.real >= 0 ? 'sobre' : 'bajo'} el mínimo IPC por ${money(Math.abs(r.real) * sh)}</small></span>
+        <span class="num">Caja<br><b class="green">${money(r.venta * sh)}</b></span></div>`;
+    }).join('') + `<div class="line"><b>Total caja disponible</b><b class="green">${money(caja)}</b></div>` : '<p class="muted">Cuando marques un activo como "Vendida" con su valor de cierre, aparece aquí y suma a la caja.</p>'}
   </section>
   <section><h3>Próximas ventas planificadas</h3>
     ${proximas.length ? proximas.map(a => {
@@ -124,45 +144,59 @@ function vResumen(filtroTit) {
 }
 
 function vCategoria(cat, filtroTit) {
-  const arr = visibles(cat);
+  const arr = visibles(cat), activos = arr.filter(a => !vendida(a)), vendidos = arr.filter(vendida)
+    .sort((x, y) => (x.fecha_venta_real < y.fecha_venta_real ? 1 : -1));
   const inmo = cat !== 'acciones';
   const filtros = `${filtroTit}
     ${inmo ? `<select data-act="filtro" data-k="tipo"><option value="">Eriazo y con construcción</option>
       <option value="eriazo" ${ui.tipo === 'eriazo' ? 'selected' : ''}>Solo eriazos</option>
       <option value="construccion" ${ui.tipo === 'construccion' ? 'selected' : ''}>Solo con construcción</option></select>` : ''}
     <select data-act="filtro" data-k="estado"><option value="">Todos los estados</option>${ESTADOS.map(e => `<option ${ui.estado === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`;
-  const s = f => arr.reduce((t, a) => t + (f(a) || 0) * share(a), 0);
-  const rows = arr.map(a => {
-    const { hoy, plan } = ipcDe(a), sh = share(a), v = valorActual(a);
-    const bajo = !vendida(a) && v < hoy.minimo;
-    const parts = partsDe(a).map(p => `<span class="tag">${esc(titular(p.titular_id)?.nombre || '?')} ${pct(+p.porcentaje)}</span>`).join('');
-    const comps = compradoresDe(a).filter(c => c.estado !== 'Descartado');
-    return `<tr class="click" data-act="ver" data-id="${a.id}">
-      <td><b>${esc(a.nombre)}</b>${a.ticker ? ` <small>${esc(a.ticker)}</small>` : ''}<br>
+  const s = (list, f) => list.reduce((t, a) => t + (f(a) || 0) * share(a), 0);
+  const celdaActivo = a => `<td><b>${esc(a.nombre)}</b>${a.ticker ? ` <small>${esc(a.ticker)}</small>` : ''}<br>
         ${a.tipo_terreno ? `<span class="tag ${a.tipo_terreno}">${a.tipo_terreno === 'eriazo' ? 'Eriazo' : 'Con construcción'}</span>` : ''}
-        ${a.comuna ? `<small>${esc(a.comuna)}</small>` : ''}</td>
-      <td>${parts || '<span class="tag warn">Sin titular</span>'}</td>
+        ${a.comuna ? `<small>${esc(a.comuna)}</small>` : ''}</td>`;
+  const celdaTit = a => `<td>${partsDe(a).map(p => `<span class="tag">${esc(titular(p.titular_id)?.nombre || '?')} ${pct(+p.porcentaje)}</span>`).join('') || '<span class="tag warn">Sin titular</span>'}</td>`;
+  const rows = activos.map(a => {
+    const { hoy, plan } = ipcDe(a), sh = share(a), v = valorActual(a);
+    const bajo = v < hoy.minimo;
+    const comps = compradoresDe(a).filter(c => c.estado !== 'Descartado');
+    return `<tr class="click" data-act="ver" data-id="${a.id}">${celdaActivo(a)}${celdaTit(a)}
       <td>${esc(a.estado)}${comps.length ? `<br><small>${comps.length} comprador(es)</small>` : ''}</td>
       <td class="num">${fecha(a.fecha_compra)}<br>${money(a.valor_compra * sh)}</td>
       <td class="num"><b class="gold">${money(hoy.minimo * sh)}</b><br><small>+${pct((hoy.factor - 1) * 100)} IPC${hoy.estimado ? '*' : ''}</small></td>
-      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) && !vendida(a) ? pct(+a.plusvalia_anual) + ' anual (fijado)' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
-      <td class="num">${vendida(a) ? 'Vendida ' + fecha(a.fecha_venta_real) : fecha(a.fecha_venta_planificada)}${valorPlan(a) ? `<br><small>est. ${money(valorPlan(a) * sh)}</small>` : ''}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
+      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) ? pct(+a.plusvalia_anual) + ' anual (fijado)' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
+      <td class="num">${fecha(a.fecha_venta_planificada)}${valorPlan(a) ? `<br><small>est. ${money(valorPlan(a) * sh)}</small>` : ''}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
+    </tr>`;
+  }).join('');
+  const rowsV = vendidos.map(a => {
+    const r = resultadoVenta(a), sh = share(a);
+    return `<tr class="click" data-act="ver" data-id="${a.id}">${celdaActivo(a)}${celdaTit(a)}
+      <td class="num">${fecha(a.fecha_compra)}<br>${money(r.compra * sh)}</td>
+      <td class="num">${fecha(a.fecha_venta_real)}<br><b class="green">${money(r.venta * sh)}</b></td>
+      <td class="num"><span class="gold">${money(r.minimo * sh)}</span><br><small class="${r.real >= 0 ? 'green' : 'red'}">${r.real >= 0 ? '+' : '-'}${money(Math.abs(r.real) * sh)} vs IPC</small></td>
+      <td class="num ${r.util >= 0 ? 'green' : 'red'}">${money(r.util * sh)}<br><small>${r.compra ? pct((r.venta / r.compra - 1) * 100) : ''}${r.anual != null ? ' · ' + pct(r.anual) + ' anual' : ''}</small></td>
     </tr>`;
   }).join('');
   return `<div class="toolbar"><div class="left">${filtros}</div><button class="primary" data-act="nuevo" data-k="${cat}">+ Nuevo</button></div>
   <div class="grid">
-    ${card('Costo de adquisición', money(s(a => num(a.valor_compra))))}
-    ${card('Mínimo ajustado por IPC', money(s(a => ipcDe(a).hoy.minimo)), 'A hoy (o a la fecha de venta si se vendió)', 'gold')}
-    ${card('Valor estimado / actual', money(s(valorActual)))}
-    ${card('Activos', String(arr.length), inmo ? `${arr.filter(a => a.tipo_terreno === 'eriazo').length} eriazo(s) · ${arr.filter(a => a.tipo_terreno === 'construccion').length} con construcción` : '')}
+    ${card('Costo de adquisición', money(s(activos, a => num(a.valor_compra))), 'De lo que sigue en cartera')}
+    ${card('Mínimo ajustado por IPC', money(s(activos, a => ipcDe(a).hoy.minimo)), 'A hoy', 'gold')}
+    ${card('Valor estimado', money(s(activos, valorActual)))}
+    ${card('Activos en cartera', String(activos.length), inmo ? `${activos.filter(a => a.tipo_terreno === 'eriazo').length} eriazo(s) · ${activos.filter(a => a.tipo_terreno === 'construccion').length} con construcción` : '')}
+    ${card('Vendidos · caja', money(s(vendidos, a => num(a.valor_venta))), `${vendidos.length} venta(s) cerrada(s)`, 'green')}
   </div>
-  <section class="scroll"><table>
+  <section class="scroll"><h3>Activos</h3><table>
     <tr><th>Activo</th><th>Titulares</th><th>Estado</th><th class="num">Compra</th><th class="num">Mínimo IPC hoy</th><th class="num">Valor estimado</th><th class="num">Venta planificada</th></tr>
-    ${rows || '<tr><td colspan="7" class="muted">Sin activos con estos filtros.</td></tr>'}
+    ${rows || '<tr><td colspan="7" class="muted">Sin activos en cartera con estos filtros.</td></tr>'}
   </table>
   <p class="note">* Incluye años con IPC estimado. Valores en rojo están bajo el mínimo ajustado por IPC. ${ui.titular ? 'Montos según la participación del titular filtrado.' : ''}</p>
   ${cat === 'remate' ? '<p class="note">Para remates, "fecha de compra" es la fecha de adjudicación o del remate. Gastos y postura máxima: pendiente.</p>' : ''}
-  </section>`;
+  </section>
+  <section class="scroll"><h3>Vendidos</h3><table>
+    <tr><th>Activo</th><th>Titulares</th><th class="num">Compra</th><th class="num">Venta (cierre)</th><th class="num">Mínimo IPC a la venta</th><th class="num">Utilidad</th></tr>
+    ${rowsV || '<tr><td colspan="6" class="muted">Aún no hay ventas cerradas. Cuando marques uno como "Vendida", se mueve aquí.</td></tr>'}
+  </table></section>`;
 }
 
 function vTitulares() {
@@ -252,8 +286,10 @@ function formActivo(a) {
   window.__filaPart = filaPart;
   const i = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" value="${esc(a[n] ?? '')}" ${extra}></label>`;
   abrir(`<form id="fA"><h2>${a.id ? 'Editar' : 'Nuevo'} · ${CATS[cat]}</h2>
-    <div class="row">${i('nombre', 'Nombre', 'text', 'required')}
-      <label>Estado<select name="estado">${ESTADOS.map(e => `<option ${a.estado === e ? 'selected' : ''}>${e}</option>`).join('')}</select></label></div>
+    ${i('nombre', 'Nombre', 'text', 'required')}
+    <label>Estado</label>
+    <div class="seg">${(cat === 'remate' ? ESTADOS : ESTADOS.filter(e => e !== 'En evaluación')).map(e =>
+      `<label class="segopt"><input type="radio" name="estado" value="${e}" ${a.estado === e ? 'checked' : ''}><span>${e === 'Vendida' ? '✓ Vendida' : e}</span></label>`).join('')}</div>
     ${inmo ? `<div class="row"><label>Tipo<select name="tipo_terreno"><option value="eriazo" ${a.tipo_terreno === 'eriazo' ? 'selected' : ''}>Terreno eriazo</option>
       <option value="construccion" ${a.tipo_terreno === 'construccion' ? 'selected' : ''}>Con construcción</option></select></label>
       ${i('comuna', 'Comuna')}${i('rol_sii', 'Rol SII')}</div>
@@ -271,7 +307,10 @@ function formActivo(a) {
       <details ${!tienePv(a) && a.valor_estimado ? 'open' : ''}><summary class="note">O fijar un valor estimado en pesos (se usa solo si dejas el % vacío)</summary>
         ${i('valor_estimado', 'Valor estimado fijo CLP', 'number', 'min="0"')}</details>
     </div>
-    <div class="row">${i('fecha_venta_real', 'Fecha de venta real', 'date')}${i('valor_venta', 'Valor de venta real CLP', 'number', 'min="0"')}</div>
+    <div id="ventaBox" class="pv venta" ${a.estado === 'Vendida' ? '' : 'hidden'}>
+      <b class="green">Venta cerrada</b> <small class="muted">· este monto pasa a la caja disponible del Resumen</small>
+      <div class="row">${i('fecha_venta_real', 'Fecha de cierre de la venta', 'date')}${i('valor_venta', 'Valor de venta real (cierre) CLP', 'number', 'min="0"')}</div>
+    </div>
     <label>Notas<textarea name="notas" rows="2">${esc(a.notas || '')}</textarea></label>
     <h3 style="margin-top:14px">Documentos de la propiedad</h3>
     ${a.id ? `<div id="docsLista">${listaDocs(a)}</div>` : ''}
@@ -293,6 +332,7 @@ function formActivo(a) {
       (plan ? ` · a la venta planificada (${fecha(plan)}): <b class="green">${money(estimadoA(x, plan))}</b>` : '') +
       `<br>${[1, 2, 3, 5].map(n => { const d = new Date(x.fecha_compra + 'T12:00:00'); d.setFullYear(d.getFullYear() + n); return `${n} año${n > 1 ? 's' : ''}: ${money(estimadoA(x, d.toISOString().slice(0, 10)))}`; }).join(' · ')}`;
   };
+  fA.addEventListener('change', e => { if (e.target.name === 'estado') $('#ventaBox').hidden = e.target.value !== 'Vendida'; });
   fA.addEventListener('input', e => {
     if (e.target.name === 'pv_range') fA.plusvalia_anual.value = e.target.value;
     if (e.target.name === 'plusvalia_anual' && e.target.value !== '') fA.pv_range.value = e.target.value;
@@ -315,7 +355,10 @@ function formActivo(a) {
     if (!filas.length || Math.abs(total - 100) > 0.01) return err(`Las participaciones deben sumar 100% (suman ${total}%).`);
     if (new Set(filas.map(p => p.titular_id)).size !== filas.length) return err('Un titular aparece dos veces.');
     if (row.fecha_venta_planificada && row.fecha_venta_planificada < row.fecha_compra) return err('La venta planificada es anterior a la compra.');
-    if (row.estado === 'Vendida' && !row.fecha_venta_real) return err('Indica la fecha de venta real.');
+    if (row.estado === 'Vendida') {
+      if (!row.fecha_venta_real || !row.valor_venta) return err('Para marcarla como vendida indica la fecha de cierre y el valor de venta real.');
+      if (row.fecha_venta_real < row.fecha_compra) return err('La fecha de venta es anterior a la compra.');
+    } else { row.fecha_venta_real = null; row.valor_venta = null; }
     try {
       const saved = await store.upsert('activos', row);
       await store.replaceParticipaciones(saved.id, filas);

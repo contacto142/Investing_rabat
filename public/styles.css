@@ -51,3 +51,9 @@ input[type=file]{padding:7px}
 .pvrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pvrow input[type=range]{flex:1;min-width:140px;accent-color:var(--gold);padding:0;background:none;border:0}
 .pv details{margin-top:6px}.pv summary{cursor:pointer}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px}
+.segopt{margin:0;cursor:pointer}.segopt input{display:none}
+.segopt span{display:inline-block;padding:8px 14px;border:1px solid #39475a;border-radius:8px;background:var(--input);color:var(--txt);font-size:14px}
+.segopt input:checked+span{background:var(--gold);color:var(--bg);border-color:var(--gold)}
+.segopt input[value=Vendida]:checked+span{background:var(--green);border-color:var(--green)}
+.pv.venta{border-color:#2f6b50}
