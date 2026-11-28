@@ -163,6 +163,15 @@ function vCategoria(cat, filtroTit) {
         ${a.tipo_terreno ? `<span class="tag ${a.tipo_terreno}">${a.tipo_terreno === 'eriazo' ? 'Eriazo' : 'Con construcción'}</span>` : ''}
         ${a.comuna ? `<small>${esc(a.comuna)}</small>` : ''}</td>`;
   const celdaTit = a => `<td>${partsDe(a).map(p => `<span class="tag">${esc(titular(p.titular_id)?.nombre || '?')} ${pct(+p.porcentaje)}</span>`).join('') || '<span class="tag warn">Sin titular</span>'}</td>`;
+  // Rentabilidad acumulada: valor estimado vs valor de compra (total desde la compra), y lo que queda sobre el IPC.
+  const celdaRent = (a, v, minimo, sh) => {
+    const c = num(a.valor_compra);
+    if (!c) return '<td class="num">—</td>';
+    const r = (v / c - 1) * 100, vp = valorPlan(a);
+    return `<td class="num"><b class="${r >= 0 ? 'green' : 'red'}">${r >= 0 ? '+' : ''}${pct(r)}</b><br><small>${r >= 0 ? '+' : '-'}${money(Math.abs(v - c) * sh)}</small>
+      <br><small class="${v >= minimo ? 'green' : 'red'}">real s/IPC ${v >= minimo ? '+' : '-'}${money(Math.abs(v - minimo) * sh)}</small>
+      ${vp ? `<br><small>a la venta: ${vp >= c ? '+' : ''}${pct((vp / c - 1) * 100)}</small>` : ''}</td>`;
+  };
   const rows = activos.map(a => {
     const { hoy, plan } = ipcDe(a), sh = share(a), v = valorActual(a);
     const bajo = v < hoy.minimo;
@@ -173,6 +182,7 @@ function vCategoria(cat, filtroTit) {
       <td class="num"><b class="gold">${money(hoy.minimo * sh)}</b><br><small>+${pct((hoy.factor - 1) * 100)} IPC${hoy.estimado ? '*' : ''}</small></td>
       <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) ? 'IPC + ' + pct(+a.plusvalia_anual) + ' anual' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
       <td class="num">${fecha(a.fecha_venta_planificada)}${valorPlan(a) ? `<br><small>est. ${money(valorPlan(a) * sh)}</small>` : ''}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
+      ${celdaRent(a, v, hoy.minimo, sh)}
     </tr>`;
   }).join('');
   const rowsV = vendidos.map(a => {
@@ -188,13 +198,14 @@ function vCategoria(cat, filtroTit) {
   <div class="grid">
     ${card('Costo de adquisición', money(s(activos, a => num(a.valor_compra))), 'De lo que sigue en cartera')}
     ${card('Mínimo ajustado por IPC', money(s(activos, a => ipcDe(a).hoy.minimo)), 'A hoy', 'gold')}
-    ${card('Valor estimado', money(s(activos, valorActual)))}
+    ${(() => { const c = s(activos, a => num(a.valor_compra)), v = s(activos, valorActual);
+      return card('Valor estimado', money(v), c ? `Rentabilidad acumulada ${v >= c ? '+' : ''}${pct((v / c - 1) * 100)} (${money(v - c)})` : ''); })()}
     ${card('Activos en cartera', String(activos.length), inmo ? `${activos.filter(a => a.tipo_terreno === 'eriazo').length} eriazo(s) · ${activos.filter(a => a.tipo_terreno === 'construccion').length} con construcción` : '')}
     ${card('Vendidos · caja', money(s(vendidos, a => num(a.valor_venta))), `${vendidos.length} venta(s) cerrada(s)`, 'green')}
   </div>
   <section class="scroll"><h3>Activos</h3><table>
-    <tr><th>Activo</th><th>Titulares</th><th>Estado</th><th class="num">Compra</th><th class="num">Mínimo IPC hoy</th><th class="num">Valor estimado</th><th class="num">Venta planificada</th></tr>
-    ${rows || '<tr><td colspan="7" class="muted">Sin activos en cartera con estos filtros.</td></tr>'}
+    <tr><th>Activo</th><th>Titulares</th><th>Estado</th><th class="num">Compra</th><th class="num">Mínimo IPC hoy</th><th class="num">Valor estimado</th><th class="num">Venta planificada</th><th class="num">Rentabilidad<br>acumulada</th></tr>
+    ${rows || '<tr><td colspan="8" class="muted">Sin activos en cartera con estos filtros.</td></tr>'}
   </table>
   <p class="note">* Incluye años con IPC estimado. Valores en rojo están bajo el mínimo ajustado por IPC. ${ui.titular ? 'Montos según la participación del titular filtrado.' : ''}</p>
   ${cat === 'remate' ? '<p class="note">Para remates, "fecha de compra" es la fecha de adjudicación o del remate. Gastos y postura máxima: pendiente.</p>' : ''}
@@ -274,6 +285,7 @@ function verActivo(id) {
       ${card('Compra', money(a.valor_compra), fecha(a.fecha_compra))}
       ${card('Mínimo IPC ' + (vendida(a) ? 'a la venta' : 'hoy'), money(hoy.minimo), '+' + pct((hoy.factor - 1) * 100), 'gold')}
       ${plan ? card('Mínimo a venta planificada', money(plan.minimo), fecha(a.fecha_venta_planificada) + (plan.estimado ? ' · usa IPC estimado' : ''), 'gold') : ''}
+      ${!vendida(a) && num(a.valor_compra) ? card('Rentabilidad acumulada', `${v >= a.valor_compra ? '+' : ''}${pct((v / a.valor_compra - 1) * 100)}`, `${money(v - a.valor_compra)} sobre la compra · real sobre IPC ${money(v - hoy.minimo)}`, v >= a.valor_compra ? 'green' : 'red') : ''}
       ${card(vendida(a) ? 'Valor de venta' : 'Valor estimado hoy', money(v), tienePv(a) && !vendida(a) ? `IPC de cada año + ${pct(+a.plusvalia_anual)} de plusvalía anual` : anual(a) != null ? pct(anual(a)) + ' anual nominal' : '', v >= hoy.minimo ? 'green' : 'red')}
       ${valorPlan(a) ? card('Valor estimado a venta planificada', money(valorPlan(a)), fecha(a.fecha_venta_planificada) + (plan ? ` · ${valorPlan(a) >= plan.minimo ? 'sobre' : 'bajo'} el mínimo IPC` : ''), plan && valorPlan(a) < plan.minimo ? 'red' : 'green') : ''}
     </div>
