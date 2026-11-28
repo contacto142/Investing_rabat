@@ -5,6 +5,7 @@ import { ajusteIPC } from './ipc.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n == null || isNaN(n) ? '—' : (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('es-CL'));
+const mill = n => '$' + (n / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' M';
 const pct = n => (n == null || !isFinite(n) ? '—' : n.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%');
 const hoyISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const fecha = s => (s ? new Date(s + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -41,17 +42,22 @@ const share = a => (ui.titular ? (partsDe(a).find(p => p.titular_id === ui.titul
 const vendida = a => a.estado === 'Vendida';
 // Valor estimado: si hay plusvalía anual (%), se capitaliza el valor de compra por los años transcurridos.
 const tienePv = a => a.plusvalia_anual != null && a.plusvalia_anual !== '';
-// Años exactos: aniversarios completos + fracción del año en curso (así 1 año = exactamente +p%).
-function aniosExactos(desde, hasta) {
-  const d0 = new Date(desde + 'T12:00:00'), d1 = new Date(String(hasta).slice(0, 10) + 'T12:00:00');
-  if (!(d1 > d0)) return 0;
-  let n = d1.getFullYear() - d0.getFullYear();
-  const aniv = k => { const d = new Date(d0); d.setFullYear(d0.getFullYear() + k); return d; };
-  if (aniv(n) > d1) n--;
-  const ini = aniv(n), fin = aniv(n + 1);
-  return n + (d1 - ini) / (fin - ini);
+// Proyección año a año: cada año calendario suma el IPC de ese año y además la plusvalía anual fijada,
+// proporcional a los días tenidos ese año.  estimado = compra × Π (1+IPC_año)^f × (1+plusvalía)^f
+function proyeccion(a, hastaISO) {
+  const compra = num(a.valor_compra) || 0, pv = tienePv(a) ? Number(a.plusvalia_anual) : 0;
+  const r = ajusteIPC(compra, a.fecha_compra, hastaISO, D.ipc_anual, ui.ipcFuturo);
+  let est = 1;
+  const tramos = r.tramos.map(t => {
+    const f = t.dias / t.diasAnio, fPv = Math.pow(1 + pv / 100, f);
+    const antes = compra * est;
+    est *= t.factor * fPv;
+    return { ...t, pv, fPv, minimo: compra * t.acumulado, valorEst: compra * est, agregado: compra * est - antes,
+      porIPC: antes * (t.factor - 1), porPv: antes * t.factor * (fPv - 1) };
+  });
+  return { tramos, minimo: r.minimo, estimado: compra * est, ipcEstimado: r.estimado };
 }
-const estimadoA = (a, fechaISO) => num(a.valor_compra) * Math.pow(1 + Number(a.plusvalia_anual) / 100, aniosExactos(a.fecha_compra, fechaISO));
+const estimadoA = (a, fechaISO) => proyeccion(a, fechaISO).estimado;
 const estimadoHoy = a => (tienePv(a) ? estimadoA(a, hoyISO()) : num(a.valor_estimado) ?? num(a.valor_compra));
 const valorActual = a => (vendida(a) ? num(a.valor_venta) ?? estimadoHoy(a) : estimadoHoy(a));
 const valorPlan = a => (!vendida(a) && tienePv(a) && a.fecha_venta_planificada ? estimadoA(a, a.fecha_venta_planificada) : null);
@@ -165,7 +171,7 @@ function vCategoria(cat, filtroTit) {
       <td>${esc(a.estado)}${comps.length ? `<br><small>${comps.length} comprador(es)</small>` : ''}</td>
       <td class="num">${fecha(a.fecha_compra)}<br>${money(a.valor_compra * sh)}</td>
       <td class="num"><b class="gold">${money(hoy.minimo * sh)}</b><br><small>+${pct((hoy.factor - 1) * 100)} IPC${hoy.estimado ? '*' : ''}</small></td>
-      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) ? pct(+a.plusvalia_anual) + ' anual (fijado)' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
+      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) ? 'IPC + ' + pct(+a.plusvalia_anual) + ' anual' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
       <td class="num">${fecha(a.fecha_venta_planificada)}${valorPlan(a) ? `<br><small>est. ${money(valorPlan(a) * sh)}</small>` : ''}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
     </tr>`;
   }).join('');
@@ -237,6 +243,19 @@ function calc() {
   const v = +f.v.value, r = ajusteIPC(v, f.d.value, f.h.value, D.ipc_anual, ui.ipcFuturo);
   $('#calcOut').innerHTML = `<div class="grid">${card('Valor mínimo', money(r.minimo), '', 'gold')}${card('IPC acumulado', pct((r.factor - 1) * 100), r.estimado ? 'Incluye años estimados' : '')}</div>` + tablaTramos(r, v);
 }
+function tablaProyeccion(a) {
+  const hasta = vendida(a) && a.fecha_venta_real ? a.fecha_venta_real
+    : a.fecha_venta_planificada && a.fecha_venta_planificada > hoyISO() ? a.fecha_venta_planificada : hoyISO();
+  const pr = proyeccion(a, hasta), hoy = hoyISO();
+  if (!pr.tramos.length) return '<p class="muted">Sin período para calcular.</p>';
+  const usaPv = tienePv(a);
+  return `<p class="note" style="margin-top:0">Cada año suma el IPC de ese año${usaPv ? ` y además ${pct(+a.plusvalia_anual)} de plusvalía` : ''}, proporcional a los días del año en que se tuvo la propiedad.${hasta > hoy ? ' Los años después de hoy son proyección.' : ''}${!usaPv && a.valor_estimado ? ' Esta propiedad usa un valor estimado fijo; fija un % para que el valor estimado siga este cálculo.' : ''}</p>
+  <div class="scroll"><table><tr><th>Año</th><th class="num">IPC</th>${usaPv ? '<th class="num">Plusv.</th>' : ''}<th class="num">Mínimo<br>(solo IPC)</th>${usaPv ? '<th class="num">Suma del año</th><th class="num">Valor estimado</th>' : ''}</tr>
+  <tr><td>Compra<br><small>${fecha(a.fecha_compra)}</small></td><td></td>${usaPv ? '<td></td>' : ''}<td class="num">${money(a.valor_compra)}</td>${usaPv ? `<td></td><td class="num">${money(a.valor_compra)}</td>` : ''}</tr>
+  ${pr.tramos.map(t => `<tr><td>${t.anio}${t.estimado ? '*' : ''}${t.dias < t.diasAnio ? `<br><small>${t.dias} días</small>` : ''}</td><td class="num">${pct(t.tasa)}</td>${usaPv ? `<td class="num">${pct(t.pv)}</td>` : ''}
+    <td class="num gold">${money(t.minimo)}</td>${usaPv ? `<td class="num">+${money(t.agregado)}<br><small>IPC ${mill(t.porIPC)} + plusv. ${mill(t.porPv)}</small></td><td class="num green"><b>${money(t.valorEst)}</b></td>` : ''}</tr>`).join('')}
+  </table></div>`;
+}
 const tablaTramos = (r, v) => r.tramos.length ? `<div class="scroll"><table><tr><th>Año</th><th class="num">Días</th><th class="num">IPC año</th><th class="num">Factor tramo</th><th class="num">Valor acumulado</th></tr>
   ${r.tramos.map(t => `<tr><td>${t.anio}${t.estimado ? '*' : ''}</td><td class="num">${t.dias}/${t.diasAnio}</td><td class="num">${pct(t.tasa)}</td><td class="num">${((t.factor - 1) * 100).toFixed(2)}%</td><td class="num">${money(v * t.acumulado)}</td></tr>`).join('')}
   </table></div>` : '<p class="muted">Sin período para ajustar.</p>';
@@ -255,7 +274,7 @@ function verActivo(id) {
       ${card('Compra', money(a.valor_compra), fecha(a.fecha_compra))}
       ${card('Mínimo IPC ' + (vendida(a) ? 'a la venta' : 'hoy'), money(hoy.minimo), '+' + pct((hoy.factor - 1) * 100), 'gold')}
       ${plan ? card('Mínimo a venta planificada', money(plan.minimo), fecha(a.fecha_venta_planificada) + (plan.estimado ? ' · usa IPC estimado' : ''), 'gold') : ''}
-      ${card(vendida(a) ? 'Valor de venta' : 'Valor estimado hoy', money(v), tienePv(a) && !vendida(a) ? `Plusvalía fijada: ${pct(+a.plusvalia_anual)} anual` : anual(a) != null ? pct(anual(a)) + ' anual nominal' : '', v >= hoy.minimo ? 'green' : 'red')}
+      ${card(vendida(a) ? 'Valor de venta' : 'Valor estimado hoy', money(v), tienePv(a) && !vendida(a) ? `IPC de cada año + ${pct(+a.plusvalia_anual)} de plusvalía anual` : anual(a) != null ? pct(anual(a)) + ' anual nominal' : '', v >= hoy.minimo ? 'green' : 'red')}
       ${valorPlan(a) ? card('Valor estimado a venta planificada', money(valorPlan(a)), fecha(a.fecha_venta_planificada) + (plan ? ` · ${valorPlan(a) >= plan.minimo ? 'sobre' : 'bajo'} el mínimo IPC` : ''), plan && valorPlan(a) < plan.minimo ? 'red' : 'green') : ''}
     </div>
     <section><h3>Datos</h3>
@@ -274,7 +293,7 @@ function verActivo(id) {
       <div class="part" style="grid-template-columns:1fr 1fr;margin-top:10px">${selTipoDoc('tipoDocDet')}
         <label class="filebtn" style="margin:0"><input type="file" multiple data-act="subirDoc" data-activo="${a.id}">+ Adjuntar archivos</label></div>
       <p class="err" id="errDoc"></p></section>
-    <section><h3>Detalle del ajuste por IPC</h3>${tablaTramos(hoy, num(a.valor_compra))}</section>
+    <section><h3>Cálculo año a año</h3>${tablaProyeccion(a)}</section>
     <div class="actions"><button class="danger" data-act="borrar" data-id="${a.id}">Eliminar</button><button data-act="editar" data-id="${a.id}">Editar</button><button class="primary" data-act="cerrar">Cerrar</button></div>`);
 }
 
@@ -299,7 +318,7 @@ function formActivo(a) {
     <div class="row">${i('fecha_compra', cat === 'remate' ? 'Fecha remate / adjudicación' : 'Fecha de compra', 'date', 'required')}${i('valor_compra', 'Valor de compra CLP', 'number', 'min="0" required')}</div>
     <div class="row">${i('fecha_venta_planificada', 'Fecha de venta planificada', 'date')}<span></span></div>
     <div class="pv">
-      <label style="margin-top:0">Plusvalía anual estimada (%) · el valor estimado crece este % cada año desde la compra</label>
+      <label style="margin-top:0">Plusvalía anual estimada (%) · se suma al IPC de cada año desde la compra</label>
       <div class="pvrow">${[0, 5, 10, 15, 20].map(v => `<button type="button" class="sm pvbtn" data-act="pv" data-v="${v}">${v}%</button>`).join('')}
         <input type="range" name="pv_range" min="0" max="30" step="0.5" value="${tienePv(a) ? a.plusvalia_anual : 0}">
         <input type="number" name="plusvalia_anual" step="0.1" min="-50" max="200" placeholder="—" value="${tienePv(a) ? a.plusvalia_anual : ''}" class="ipc"></div>
@@ -330,7 +349,8 @@ function formActivo(a) {
     const plan = fA.fecha_venta_planificada.value;
     $('#pvPrev').innerHTML = `Valor estimado hoy: <b class="green">${money(estimadoA(x, hoyISO()))}</b>` +
       (plan ? ` · a la venta planificada (${fecha(plan)}): <b class="green">${money(estimadoA(x, plan))}</b>` : '') +
-      `<br>${[1, 2, 3, 5].map(n => { const d = new Date(x.fecha_compra + 'T12:00:00'); d.setFullYear(d.getFullYear() + n); return `${n} año${n > 1 ? 's' : ''}: ${money(estimadoA(x, d.toISOString().slice(0, 10)))}`; }).join(' · ')}`;
+      `<br>IPC de cada año + ${pct(+x.plusvalia_anual)} de plusvalía anual. Año a año: ` +
+      proyeccion(x, plan && plan > hoyISO() ? plan : hoyISO()).tramos.map(t => `${t.anio}${t.dias < t.diasAnio ? ` (${t.dias} días)` : ''}: ${money(t.valorEst)}`).join(' · ');
   };
   fA.addEventListener('change', e => { if (e.target.name === 'estado') $('#ventaBox').hidden = e.target.value !== 'Vendida'; });
   fA.addEventListener('input', e => {

@@ -15,7 +15,7 @@ ajustado por IPC de Chile**.
 
 ## Valor estimado
 
-Cada activo puede tener una plusvalía anual en % (botones 0/5/10/15/20 o barra). El valor estimado es `valor de compra × (1 + %)^(años desde la compra)`, con años exactos (aniversarios + fracción). Si el % queda vacío se usa un valor fijo en pesos.
+Cada activo puede tener una plusvalía anual en % (botones 0/5/10/15/20 o barra). El valor estimado suma, año calendario a año calendario, el IPC de ese año más la plusvalía: `compra × Π (1 + IPC_año)^f × (1 + %)^f`, con f = días tenidos ese año / días del año. El detalle de cada propiedad muestra la tabla año a año. Si el % queda vacío se usa un valor fijo en pesos.
 
 ## Estructura
 
