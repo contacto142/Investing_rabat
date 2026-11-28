@@ -78,19 +78,26 @@ function anual(a) {
 // Rentabilidad de una cartera: acumulada = Σ estimado / Σ compra − 1;
 // promedio anual = promedio de la rentabilidad anual compuesta de cada activo, ponderado por su valor de compra.
 function rentCartera(list) {
-  let c = 0, v = 0, wa = 0, w = 0;
+  let c = 0, v = 0, m = 0, wa = 0, wi = 0, w = 0;
   for (const a of list) {
-    const sh = share(a), ci = (num(a.valor_compra) || 0) * sh;
-    c += ci; v += (valorActual(a) || 0) * sh;
-    const an = anual(a); if (an != null && ci > 0) { wa += an * ci; w += ci; }
+    const sh = share(a), ci = (num(a.valor_compra) || 0) * sh, mi = ipcDe(a).hoy.minimo * sh;
+    c += ci; v += (valorActual(a) || 0) * sh; m += mi;
+    const an = anual(a);
+    const y = anios(a.fecha_compra, vendida(a) && a.fecha_venta_real ? a.fecha_venta_real : hoyISO());
+    if (an != null && ci > 0) { wa += an * ci; wi += (Math.pow(mi / ci, 1 / y) - 1) * 100 * ci; w += ci; }
   }
-  return { compra: c, valor: v, acumulada: c ? (v / c - 1) * 100 : null, anual: w ? wa / w : null };
+  const anual_ = w ? wa / w : null, ipcAnual = w ? wi / w : null;
+  return { compra: c, valor: v, minimo: m, acumulada: c ? (v / c - 1) * 100 : null, ipcAcum: c ? (m / c - 1) * 100 : null,
+    anual: anual_, ipcAnual, realAnual: anual_ != null ? ((1 + anual_ / 100) / (1 + ipcAnual / 100) - 1) * 100 : null };
 }
 const signo = n => (n == null ? '—' : (n >= 0 ? '+' : '') + pct(n));
+// Promedio anual total (nominal) = IPC promedio anual compuesto con la rentabilidad real sobre IPC.
 const cardsRent = (list, etiqueta) => {
   const r = rentCartera(list);
-  return card('Rentabilidad acumulada', signo(r.acumulada), `${etiqueta} · ${money(r.valor - r.compra)} sobre lo invertido`, r.acumulada >= 0 ? 'green' : 'red') +
-    card('Rentabilidad promedio anual', signo(r.anual), 'Promedio por año, ponderado por monto invertido', r.anual >= 0 ? 'green' : 'red');
+  return card('Rentabilidad acumulada', signo(r.acumulada), `${etiqueta} · de eso IPC ${signo(r.ipcAcum)} · ${money(r.valor - r.compra)} sobre lo invertido`, r.acumulada >= 0 ? 'green' : 'red') +
+    card('Rentabilidad promedio anual', signo(r.anual), `Ya incluye el IPC: inflación ${signo(r.ipcAnual)} y real ${signo(r.realAnual)} por año, compuestos`, r.anual >= 0 ? 'green' : 'red') +
+    card('IPC promedio anual', signo(r.ipcAnual), 'Inflación promedio por año desde cada compra', 'gold') +
+    card('Rentabilidad real anual', signo(r.realAnual), 'Lo que ganas por año sobre la inflación', r.realAnual >= 0 ? 'green' : 'red');
 };
 
 function visibles(cat) {
