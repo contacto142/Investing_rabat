@@ -108,6 +108,11 @@ class SupaStore {
 
 export async function crearStore() {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return new LocalStore();
-  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
-  return new SupaStore(createClient);
+  // supabase-js 2.45.4 (UMD) incluido en vendor/ para no depender de un CDN.
+  await new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = 'vendor/supabase.js'; s.onload = ok; s.onerror = () => fail(new Error('No se pudo cargar supabase.js'));
+    document.head.appendChild(s);
+  });
+  return new SupaStore(window.supabase.createClient);
 }

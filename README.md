@@ -26,7 +26,9 @@ Para usar Supabase:
 
 1. Aplicar `supabase/migrations/20261128000000_init.sql` al proyecto.
 2. Crear el usuario en Supabase → Authentication → Users, y desactivar los registros públicos (Sign-ups).
-3. Poner la URL del proyecto y la clave publishable/anon en `public/config.js`.
+3. La URL del proyecto y la clave anon van en `public/config.js` (ya configurado para el proyecto Supabase "RABAT").
+
+`public/vendor/supabase.js` es supabase-js 2.45.4 (UMD, licencia MIT) incluido para no depender de un CDN.
 
 ## Correr localmente
 
