@@ -13,6 +13,10 @@ ajustado por IPC de Chile**.
 - Años sin dato (el año en curso y el futuro) usan una tasa supuesta (3% por defecto, meta del Banco Central) y se marcan con `*`.
 - Se calcula hasta hoy, hasta la fecha de venta real si ya se vendió, y también hasta la fecha de venta planificada.
 
+## Valor estimado
+
+Cada activo puede tener una plusvalía anual en % (botones 0/5/10/15/20 o barra). El valor estimado es `valor de compra × (1 + %)^(años desde la compra)`, con años exactos (aniversarios + fracción). Si el % queda vacío se usa un valor fijo en pesos.
+
 ## Estructura
 
 - `public/` sitio estático (HTML + JS sin build). `ipc.js` tiene el cálculo, `store.js` la capa de datos.

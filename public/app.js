@@ -35,10 +35,26 @@ const listaDocs = a => {
     <span class="num"><button type="button" class="sm" data-act="abrirDoc" data-id="${d.id}">Abrir</button> <button type="button" class="sm ghost danger" data-act="borrarDoc" data-id="${d.id}">✕</button></span></div>`).join('')
     : '<p class="muted">Sin documentos adjuntos.</p>';
 };
+const anios = (a, b) => (new Date(b) - new Date(a)) / (365.25 * 86400000);
 // Fracción del activo que corresponde al titular filtrado (1 si no hay filtro).
 const share = a => (ui.titular ? (partsDe(a).find(p => p.titular_id === ui.titular)?.porcentaje || 0) / 100 : 1);
 const vendida = a => a.estado === 'Vendida';
-const valorActual = a => (vendida(a) ? num(a.valor_venta) ?? num(a.valor_estimado) : num(a.valor_estimado) ?? num(a.valor_compra));
+// Valor estimado: si hay plusvalía anual (%), se capitaliza el valor de compra por los años transcurridos.
+const tienePv = a => a.plusvalia_anual != null && a.plusvalia_anual !== '';
+// Años exactos: aniversarios completos + fracción del año en curso (así 1 año = exactamente +p%).
+function aniosExactos(desde, hasta) {
+  const d0 = new Date(desde + 'T12:00:00'), d1 = new Date(String(hasta).slice(0, 10) + 'T12:00:00');
+  if (!(d1 > d0)) return 0;
+  let n = d1.getFullYear() - d0.getFullYear();
+  const aniv = k => { const d = new Date(d0); d.setFullYear(d0.getFullYear() + k); return d; };
+  if (aniv(n) > d1) n--;
+  const ini = aniv(n), fin = aniv(n + 1);
+  return n + (d1 - ini) / (fin - ini);
+}
+const estimadoA = (a, fechaISO) => num(a.valor_compra) * Math.pow(1 + Number(a.plusvalia_anual) / 100, aniosExactos(a.fecha_compra, fechaISO));
+const estimadoHoy = a => (tienePv(a) ? estimadoA(a, hoyISO()) : num(a.valor_estimado) ?? num(a.valor_compra));
+const valorActual = a => (vendida(a) ? num(a.valor_venta) ?? estimadoHoy(a) : estimadoHoy(a));
+const valorPlan = a => (!vendida(a) && tienePv(a) && a.fecha_venta_planificada ? estimadoA(a, a.fecha_venta_planificada) : null);
 
 function ipcDe(a) {
   const hasta = vendida(a) && a.fecha_venta_real ? a.fecha_venta_real : hoyISO();
@@ -47,7 +63,6 @@ function ipcDe(a) {
     ? ajusteIPC(num(a.valor_compra), a.fecha_compra, a.fecha_venta_planificada, D.ipc_anual, ui.ipcFuturo) : null;
   return { hoy, plan };
 }
-const anios = (a, b) => (new Date(b) - new Date(a)) / (365.25 * 86400000);
 function anual(a) {
   const fin = vendida(a) && a.fecha_venta_real ? a.fecha_venta_real : hoyISO();
   const y = anios(a.fecha_compra, fin), v = valorActual(a), c = num(a.valor_compra);
@@ -130,8 +145,8 @@ function vCategoria(cat, filtroTit) {
       <td>${esc(a.estado)}${comps.length ? `<br><small>${comps.length} comprador(es)</small>` : ''}</td>
       <td class="num">${fecha(a.fecha_compra)}<br>${money(a.valor_compra * sh)}</td>
       <td class="num"><b class="gold">${money(hoy.minimo * sh)}</b><br><small>+${pct((hoy.factor - 1) * 100)} IPC${hoy.estimado ? '*' : ''}</small></td>
-      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
-      <td class="num">${vendida(a) ? 'Vendida ' + fecha(a.fecha_venta_real) : fecha(a.fecha_venta_planificada)}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
+      <td class="num ${bajo ? 'red' : ''}">${money(v * sh)}<br><small>${tienePv(a) && !vendida(a) ? pct(+a.plusvalia_anual) + ' anual (fijado)' : anual(a) != null ? pct(anual(a)) + ' anual' : ''}</small></td>
+      <td class="num">${vendida(a) ? 'Vendida ' + fecha(a.fecha_venta_real) : fecha(a.fecha_venta_planificada)}${valorPlan(a) ? `<br><small>est. ${money(valorPlan(a) * sh)}</small>` : ''}${plan ? `<br><small>mín. ${money(plan.minimo * sh)}</small>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="toolbar"><div class="left">${filtros}</div><button class="primary" data-act="nuevo" data-k="${cat}">+ Nuevo</button></div>
@@ -206,7 +221,8 @@ function verActivo(id) {
       ${card('Compra', money(a.valor_compra), fecha(a.fecha_compra))}
       ${card('Mínimo IPC ' + (vendida(a) ? 'a la venta' : 'hoy'), money(hoy.minimo), '+' + pct((hoy.factor - 1) * 100), 'gold')}
       ${plan ? card('Mínimo a venta planificada', money(plan.minimo), fecha(a.fecha_venta_planificada) + (plan.estimado ? ' · usa IPC estimado' : ''), 'gold') : ''}
-      ${card(vendida(a) ? 'Valor de venta' : 'Valor estimado', money(v), anual(a) != null ? pct(anual(a)) + ' anual nominal' : '', v >= hoy.minimo ? 'green' : 'red')}
+      ${card(vendida(a) ? 'Valor de venta' : 'Valor estimado hoy', money(v), tienePv(a) && !vendida(a) ? `Plusvalía fijada: ${pct(+a.plusvalia_anual)} anual` : anual(a) != null ? pct(anual(a)) + ' anual nominal' : '', v >= hoy.minimo ? 'green' : 'red')}
+      ${valorPlan(a) ? card('Valor estimado a venta planificada', money(valorPlan(a)), fecha(a.fecha_venta_planificada) + (plan ? ` · ${valorPlan(a) >= plan.minimo ? 'sobre' : 'bajo'} el mínimo IPC` : ''), plan && valorPlan(a) < plan.minimo ? 'red' : 'green') : ''}
     </div>
     <section><h3>Datos</h3>
       ${[['Dirección', a.direccion], ['Comuna', a.comuna], ['Rol SII', a.rol_sii], ['Terreno', a.m2_terreno && a.m2_terreno + ' m²'], ['Construido', a.m2_construidos && a.m2_construidos + ' m²'],
@@ -245,7 +261,16 @@ function formActivo(a) {
       <div class="row">${i('m2_terreno', 'm² terreno', 'number', 'step="any"')}${i('m2_construidos', 'm² construidos', 'number', 'step="any"')}</div>`
     : `<div class="row">${i('ticker', 'Ticker')}${i('cantidad', 'Cantidad', 'number', 'step="any"')}</div>`}
     <div class="row">${i('fecha_compra', cat === 'remate' ? 'Fecha remate / adjudicación' : 'Fecha de compra', 'date', 'required')}${i('valor_compra', 'Valor de compra CLP', 'number', 'min="0" required')}</div>
-    <div class="row">${i('valor_estimado', 'Valor estimado actual CLP', 'number', 'min="0"')}${i('fecha_venta_planificada', 'Fecha de venta planificada', 'date')}</div>
+    <div class="row">${i('fecha_venta_planificada', 'Fecha de venta planificada', 'date')}<span></span></div>
+    <div class="pv">
+      <label style="margin-top:0">Plusvalía anual estimada (%) · el valor estimado crece este % cada año desde la compra</label>
+      <div class="pvrow">${[0, 5, 10, 15, 20].map(v => `<button type="button" class="sm pvbtn" data-act="pv" data-v="${v}">${v}%</button>`).join('')}
+        <input type="range" name="pv_range" min="0" max="30" step="0.5" value="${tienePv(a) ? a.plusvalia_anual : 0}">
+        <input type="number" name="plusvalia_anual" step="0.1" min="-50" max="200" placeholder="—" value="${tienePv(a) ? a.plusvalia_anual : ''}" class="ipc"></div>
+      <div id="pvPrev" class="note"></div>
+      <details ${!tienePv(a) && a.valor_estimado ? 'open' : ''}><summary class="note">O fijar un valor estimado en pesos (se usa solo si dejas el % vacío)</summary>
+        ${i('valor_estimado', 'Valor estimado fijo CLP', 'number', 'min="0"')}</details>
+    </div>
     <div class="row">${i('fecha_venta_real', 'Fecha de venta real', 'date')}${i('valor_venta', 'Valor de venta real CLP', 'number', 'min="0"')}</div>
     <label>Notas<textarea name="notas" rows="2">${esc(a.notas || '')}</textarea></label>
     <h3 style="margin-top:14px">Documentos de la propiedad</h3>
@@ -258,11 +283,31 @@ function formActivo(a) {
       : '<p class="err">Primero crea un titular en la pestaña "Titulares y sociedades".</p>'}
     <p class="err" id="errA"></p>
     <div class="actions"><button type="button" data-act="cerrar">Cancelar</button><button class="primary">Guardar</button></div></form>`);
-  $('#fA').onsubmit = async e => {
+  const fA = $('#fA');
+  const pvPreview = () => {
+    const x = { valor_compra: num(fA.valor_compra.value), fecha_compra: fA.fecha_compra.value, plusvalia_anual: fA.plusvalia_anual.value };
+    fA.querySelectorAll('.pvbtn').forEach(b => b.classList.toggle('active', x.plusvalia_anual !== '' && +b.dataset.v === +x.plusvalia_anual));
+    if (x.plusvalia_anual === '' || !x.valor_compra || !x.fecha_compra) { $('#pvPrev').textContent = x.plusvalia_anual === '' ? 'Sin % fijado.' : 'Completa fecha y valor de compra para ver el cálculo.'; return; }
+    const plan = fA.fecha_venta_planificada.value;
+    $('#pvPrev').innerHTML = `Valor estimado hoy: <b class="green">${money(estimadoA(x, hoyISO()))}</b>` +
+      (plan ? ` · a la venta planificada (${fecha(plan)}): <b class="green">${money(estimadoA(x, plan))}</b>` : '') +
+      `<br>${[1, 2, 3, 5].map(n => { const d = new Date(x.fecha_compra + 'T12:00:00'); d.setFullYear(d.getFullYear() + n); return `${n} año${n > 1 ? 's' : ''}: ${money(estimadoA(x, d.toISOString().slice(0, 10)))}`; }).join(' · ')}`;
+  };
+  fA.addEventListener('input', e => {
+    if (e.target.name === 'pv_range') fA.plusvalia_anual.value = e.target.value;
+    if (e.target.name === 'plusvalia_anual' && e.target.value !== '') fA.pv_range.value = e.target.value;
+    pvPreview();
+  });
+  fA.addEventListener('click', e => {
+    const b = e.target.closest('[data-act=pv]'); if (!b) return;
+    fA.plusvalia_anual.value = b.dataset.v; fA.pv_range.value = b.dataset.v; pvPreview();
+  });
+  pvPreview();
+  fA.onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target), row = { ...a };
-    for (const [k, v] of f.entries()) if (!['pt', 'pp', 'docs', 'tipo_doc_nuevo'].includes(k)) row[k] = v === '' ? null : v;
-    for (const k of ['valor_compra', 'valor_estimado', 'valor_venta', 'm2_terreno', 'm2_construidos', 'cantidad']) if (k in row) row[k] = num(row[k]);
+    for (const [k, v] of f.entries()) if (!['pt', 'pp', 'docs', 'tipo_doc_nuevo', 'pv_range'].includes(k)) row[k] = v === '' ? null : v;
+    for (const k of ['valor_compra', 'valor_estimado', 'valor_venta', 'm2_terreno', 'm2_construidos', 'cantidad', 'plusvalia_anual']) if (k in row) row[k] = num(row[k]);
     const pts = f.getAll('pt'), pps = f.getAll('pp').map(Number);
     const filas = pts.map((t, k) => ({ titular_id: t, porcentaje: pps[k] })).filter(p => p.porcentaje > 0);
     const total = filas.reduce((s, p) => s + p.porcentaje, 0);
