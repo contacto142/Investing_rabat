@@ -75,6 +75,24 @@ function anual(a) {
   return y >= 0.25 && c > 0 && v > 0 ? (Math.pow(v / c, 1 / y) - 1) * 100 : null;
 }
 
+// Rentabilidad de una cartera: acumulada = Σ estimado / Σ compra − 1;
+// promedio anual = promedio de la rentabilidad anual compuesta de cada activo, ponderado por su valor de compra.
+function rentCartera(list) {
+  let c = 0, v = 0, wa = 0, w = 0;
+  for (const a of list) {
+    const sh = share(a), ci = (num(a.valor_compra) || 0) * sh;
+    c += ci; v += (valorActual(a) || 0) * sh;
+    const an = anual(a); if (an != null && ci > 0) { wa += an * ci; w += ci; }
+  }
+  return { compra: c, valor: v, acumulada: c ? (v / c - 1) * 100 : null, anual: w ? wa / w : null };
+}
+const signo = n => (n == null ? '—' : (n >= 0 ? '+' : '') + pct(n));
+const cardsRent = (list, etiqueta) => {
+  const r = rentCartera(list);
+  return card('Rentabilidad acumulada', signo(r.acumulada), `${etiqueta} · ${money(r.valor - r.compra)} sobre lo invertido`, r.acumulada >= 0 ? 'green' : 'red') +
+    card('Rentabilidad promedio anual', signo(r.anual), 'Promedio por año, ponderado por monto invertido', r.anual >= 0 ? 'green' : 'red');
+};
+
 function visibles(cat) {
   return D.activos.filter(a => (!cat || a.categoria === cat) && share(a) > 0)
     .filter(a => !ui.tipo || a.tipo_terreno === ui.tipo)
@@ -118,6 +136,7 @@ function vResumen(filtroTit) {
   <div class="grid">
     ${card('Patrimonio total', money(total), 'Activos vigentes + caja')}
     ${card('Activos vigentes', money(valor), 'Valor estimado actual')}
+    ${cardsRent(vig, 'Cartera vigente')}
     ${card('Caja disponible', money(caja), vendidas.length ? `De ${vendidas.length} venta(s) cerrada(s)` : 'Aún no hay ventas cerradas', 'green')}
     ${card('Capital invertido', money(costo), 'Valor de compra de lo que sigue en cartera')}
     ${card('Mínimo ajustado por IPC', money(minimo), 'Lo que hay que recuperar hoy para no perder contra la inflación', 'gold')}
@@ -169,6 +188,7 @@ function vCategoria(cat, filtroTit) {
     if (!c) return '<td class="num">—</td>';
     const r = (v / c - 1) * 100, vp = valorPlan(a);
     return `<td class="num"><b class="${r >= 0 ? 'green' : 'red'}">${r >= 0 ? '+' : ''}${pct(r)}</b><br><small>${r >= 0 ? '+' : '-'}${money(Math.abs(v - c) * sh)}</small>
+      ${anual(a) != null ? `<br><small>${signo(anual(a))} por año</small>` : ''}
       <br><small class="${v >= minimo ? 'green' : 'red'}">real s/IPC ${v >= minimo ? '+' : '-'}${money(Math.abs(v - minimo) * sh)}</small>
       ${vp ? `<br><small>a la venta: ${vp >= c ? '+' : ''}${pct((vp / c - 1) * 100)}</small>` : ''}</td>`;
   };
@@ -198,8 +218,8 @@ function vCategoria(cat, filtroTit) {
   <div class="grid">
     ${card('Costo de adquisición', money(s(activos, a => num(a.valor_compra))), 'De lo que sigue en cartera')}
     ${card('Mínimo ajustado por IPC', money(s(activos, a => ipcDe(a).hoy.minimo)), 'A hoy', 'gold')}
-    ${(() => { const c = s(activos, a => num(a.valor_compra)), v = s(activos, valorActual);
-      return card('Valor estimado', money(v), c ? `Rentabilidad acumulada ${v >= c ? '+' : ''}${pct((v / c - 1) * 100)} (${money(v - c)})` : ''); })()}
+    ${card('Valor estimado', money(s(activos, valorActual)))}
+    ${cardsRent(activos, 'Activos en cartera')}
     ${card('Activos en cartera', String(activos.length), inmo ? `${activos.filter(a => a.tipo_terreno === 'eriazo').length} eriazo(s) · ${activos.filter(a => a.tipo_terreno === 'construccion').length} con construcción` : '')}
     ${card('Vendidos · caja', money(s(vendidos, a => num(a.valor_venta))), `${vendidos.length} venta(s) cerrada(s)`, 'green')}
   </div>
